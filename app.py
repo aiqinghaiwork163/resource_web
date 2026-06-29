@@ -533,8 +533,8 @@ def api_resources():
         conditions, params = [], []
 
         if query:
-            conditions.append("(title LIKE %s OR note LIKE %s)")
-            params.extend([f"%{query}%", f"%{query}%"])
+            conditions.append("(title LIKE %s OR note LIKE %s OR keyword LIKE %s)")
+            params.extend([f"%{query}%", f"%{query}%", f"%{query}%"])
 
         if filter_type != "all":
             if filter_type in ["电影", "剧集", "动漫", "综艺"]:
@@ -1797,6 +1797,8 @@ def api_admin_resources_batch():
             where = "WHERE keyword = %s"
             params = [keyword]
         else:
+            if not ids:
+                return jsonify({"error": "请选择有效ID"}), 400
             placeholders = ",".join(["%s"] * len(ids))
             where = f"WHERE id IN ({placeholders})"
             params = ids
@@ -2487,7 +2489,7 @@ def api_admin_deadlinks_scan():
         if only_unchecked:
             conditions.append("last_checked IS NULL")
         elif rescan_alive:
-            conditions.append("link_status = 'alive' AND last_checked < DATE_SUB(NOW(), INTERVAL 7 DAY))")
+            conditions.append("link_status = 'alive' AND last_checked < DATE_SUB(NOW(), INTERVAL 7 DAY)")
         elif skip_checked:
             conditions.append("(last_checked IS NULL OR last_checked < DATE_SUB(NOW(), INTERVAL 7 DAY))")
 

@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+__pycache__
+*.pyc
+.venv
+venv
+node_modules
+*.md
+!ARCHITECTURE_REPORT.md
+!TECH_DOC.md
+Dockerfile*
+docker-compose*.yml
+.hermes
+*.bak

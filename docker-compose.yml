@@ -2,14 +2,25 @@ services:
   redis:
     image: redis:7-alpine
     container_name: resource_web_redis
-    ports:
-      - "6379:6379"
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    command: >
+      redis-server
+      --appendonly yes
+      --requirepass ${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
     volumes:
       - redis_data:/data
     networks:
       - resource_db_default
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   resource-web:
     build: .
@@ -19,29 +30,32 @@ services:
     restart: unless-stopped
     environment:
       - TZ=Asia/Shanghai
-      - DB_HOST=172.23.0.2
-      - DB_PORT=3306
-      - DB_USER=root
-      - DB_PASSWORD=***      - DB_NAME=pan_resource
-      - SEARCH_API=https://ps.aiqinghaiwork.cn/api/search
-      - TMDB_API_KEY=91f7...08
-      - TRAKT_CLIENT_ID=d9e6343426cc0f5
-      - DB_PORT=3306
-      - DB_USER=root
-      - DB_PASSWORD=resource_db_2026
-      - DB_NAME=pan_resource
+      - DB_HOST=${DB_HOST:?请设置 DB_HOST}
+      - DB_PORT=${DB_PORT:?请设置 DB_PORT}
+      - DB_USER=${DB_USER:?请设置 DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD:?请设置 DB_PASSWORD}
+      - DB_NAME=${DB_NAME:?请设置 DB_NAME}
+      - SEARCH_API=${SEARCH_API:?请设置 SEARCH_API}
+      - TMDB_API_KEY=${TMDB_API_KEY:?请设置 TMDB_API_KEY}
+      - TRAKT_CLIENT_ID=${TRAKT_CLIENT_ID:?请设置 TRAKT_CLIENT_ID}
       - ADMIN_USER=${ADMIN_USER:?请设置 ADMIN_USER}
       - ADMIN_PASS=${ADMIN_PASS:?请设置 ADMIN_PASS}
       - SECRET_KEY=${SECRET_KEY:?请设置 SECRET_KEY}
-      - TMDB_API_KEY=${TMDB_API_KEY:?请设置 TMDB_API_KEY}
-      - SEARCH_API=https://ps.aiqinghaiwork.cn/api/search
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}
       - REDIS_DB=0
     networks:
       - resource_db_default
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
 networks:
   resource_db_default:
