@@ -6,17 +6,14 @@ services:
     command: >
       redis-server
       --appendonly yes
-      --requirepass ${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}
       --maxmemory 256mb
       --maxmemory-policy allkeys-lru
-    environment:
-      - REDIS_PASSWORD=${REDIS_PASSWORD}
     volumes:
       - redis_data:/data
     networks:
       - resource_db_default
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -28,23 +25,13 @@ services:
     ports:
       - "5000:5000"
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
       - TZ=Asia/Shanghai
-      - DB_HOST=${DB_HOST:?请设置 DB_HOST}
-      - DB_PORT=${DB_PORT:?请设置 DB_PORT}
-      - DB_USER=${DB_USER:?请设置 DB_USER}
-      - DB_PASSWORD=${DB_PASSWORD:?请设置 DB_PASSWORD}
-      - DB_NAME=${DB_NAME:?请设置 DB_NAME}
-      - SEARCH_API=${SEARCH_API:?请设置 SEARCH_API}
-      - TMDB_API_KEY=${TMDB_API_KEY:?请设置 TMDB_API_KEY}
-      - TRAKT_CLIENT_ID=${TRAKT_CLIENT_ID:?请设置 TRAKT_CLIENT_ID}
-      - ADMIN_USER=${ADMIN_USER:?请设置 ADMIN_USER}
-      - ADMIN_PASS=${ADMIN_PASS:?请设置 ADMIN_PASS}
-      - SECRET_KEY=${SECRET_KEY:?请设置 SECRET_KEY}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?请设置 REDIS_PASSWORD}
-      - REDIS_DB=0
+      - DB_USER=${DB_USER:-root}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - TRAKT_CLIENT_ID=${TRAKT_CLIENT_ID:-}
     networks:
       - resource_db_default
     depends_on:

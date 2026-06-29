@@ -33,6 +33,7 @@ def get_redis():
             host=os.environ.get("REDIS_HOST", "127.0.0.1"),
             port=int(os.environ.get("REDIS_PORT", "6379")),
             db=int(os.environ.get("REDIS_DB", "0")),
+            password=os.environ.get("REDIS_PASSWORD") or _get_setting("redis_password"),
             socket_timeout=2,
             socket_connect_timeout=2,
         )
@@ -72,7 +73,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
     return False
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY")
+app.secret_key = _get_setting("secret_key") or os.environ.get("SECRET_KEY")
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
@@ -187,8 +188,8 @@ DB_CONFIG = {
     "write_timeout": 10,
 }
 
-ADMIN_USER = os.environ.get("ADMIN_USER")
-ADMIN_PASS = os.environ.get("ADMIN_PASS")
+ADMIN_USER = _get_setting("admin_user")
+ADMIN_PASS = _get_setting("admin_pass")
 
 if not ADMIN_USER or not ADMIN_PASS or not app.secret_key:
     raise RuntimeError("环境变量 ADMIN_USER、ADMIN_PASS 和 SECRET_KEY 必须设置")
@@ -241,6 +242,26 @@ def _get_tmdb_api_key():
         pass
     raise RuntimeError("TMDB API Key 未配置：请设置环境变量 TMDB_API_KEY 或在 settings 表中添加 tmdb_api_key")
 
+
+
+def _get_setting(key, default=None):
+    """从 settings 表读取配置，环境变量优先，数据库兜底"""
+    env_val = os.environ.get(key.upper())
+    if env_val:
+        return env_val
+    try:
+        db = get_db()
+        try:
+            cur = db.cursor()
+            cur.execute("SELECT `value` FROM settings WHERE `key`=%s", (key.lower(),))
+            row = cur.fetchone()
+            if row and row.get("value"):
+                return row["value"]
+        finally:
+            db.close()
+    except Exception:
+        pass
+    return default
 
 # ==================== 限流 ====================
 _rate_limits = {}  # key -> [count, window_start]
