@@ -579,7 +579,7 @@ def api_resources():
             "importing": _auto_import_trigger(query) if total == 0 and query else False,
         }
         try:
-            get_redis().setex(cache_key, 120, json.dumps(payload, ensure_ascii=False))
+            get_redis().setex(cache_key, 600, json.dumps(payload, ensure_ascii=False))
         except Exception:
             pass
         return jsonify(payload)

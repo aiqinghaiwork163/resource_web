@@ -22,6 +22,12 @@ services:
       - DB_HOST=172.23.0.2
       - DB_PORT=3306
       - DB_USER=root
+      - DB_PASSWORD=***      - DB_NAME=pan_resource
+      - SEARCH_API=https://ps.aiqinghaiwork.cn/api/search
+      - TMDB_API_KEY=91f7...08
+      - TRAKT_CLIENT_ID=d9e6343426cc0f5
+      - DB_PORT=3306
+      - DB_USER=root
       - DB_PASSWORD=resource_db_2026
       - DB_NAME=pan_resource
       - ADMIN_USER=${ADMIN_USER:?请设置 ADMIN_USER}

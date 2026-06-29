@@ -491,18 +491,51 @@ class TMDBCrawler:
 #  搜索和数据库导入
 # ══════════════════════════════════════════════════════════════
 def search_api(kw):
-    """搜索资源"""
-    try:
-        resp = requests.post(SEARCH_API, json={"kw": kw, "limit": 30}, timeout=15)
-        result = resp.json()
-        merged = result.get("data", {}).get("merged_by_type", {})
-        all_items = []
-        for src, items in merged.items():
-            all_items.extend(items)
-        return all_items
-    except Exception as e:
-        log(f"  ✗ 搜[{kw}]: {e}")
-        return []
+    """搜索资源（带容错和重试）"""
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            resp = requests.post(SEARCH_API, json={"kw": kw, "limit": 30}, timeout=15)
+            
+            # 检查HTTP状态码
+            if resp.status_code != 200:
+                if attempt < max_retries - 1:
+                    time.sleep(1)
+                    continue
+                log(f"  ✗ 搜[{kw}]: HTTP {resp.status_code}")
+                return []
+            
+            # 检查响应内容
+            content = resp.text.strip()
+            if not content or content.startswith('<'):
+                if attempt < max_retries - 1:
+                    time.sleep(1)
+                    continue
+                return []
+            
+            # 解析JSON
+            try:
+                result = resp.json()
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    time.sleep(1)
+                    continue
+                return []
+            
+            merged = result.get("data", {}).get("merged_by_type", {})
+            all_items = []
+            for src, items in merged.items():
+                all_items.extend(items)
+            return all_items
+            
+        except Exception as e:
+            if attempt < max_retries - 1:
+                time.sleep(1)
+                continue
+            log(f"  ✗ 搜[{kw}]: {e}")
+            return []
+    
+    return []
 
 
 def import_db(items, kw):
