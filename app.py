@@ -9,6 +9,7 @@ import time
 import hashlib
 import secrets
 import html as html_mod
+import threading
 from functools import wraps
 from datetime import datetime
 
@@ -33,6 +34,7 @@ def get_redis():
             host=os.environ.get("REDIS_HOST", "127.0.0.1"),
             port=int(os.environ.get("REDIS_PORT", "6379")),
             db=int(os.environ.get("REDIS_DB", "0")),
+            password=os.environ.get("REDIS_PASSWORD") or None,
             socket_timeout=2,
             socket_connect_timeout=2,
         )
@@ -79,11 +81,20 @@ app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 # ==================== CSRF 保护 ====================
 csrf = CSRFProtect(app)
 # 允许 API 端点通过 Header 传递 CSRF token
-app.config['WTF_CSRF_HEADERS'] = ['X-CSRFToken', 'X-CSRF-Token']
+app.config['WTF_CSRF_HEADERS'] = ['X-CSRFToken']
 
 import gzip
 import io
 from functools import wraps
+import logging
+import sys
+
+# ==================== 日志配置 ====================
+logger = logging.getLogger("resource_web")
+logger.setLevel(logging.INFO)
+_handler = logging.StreamHandler(sys.stdout)
+_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+logger.addHandler(_handler)
 
 # ==================== Gzip 压缩 ====================
 @app.after_request
@@ -244,28 +255,32 @@ def _get_tmdb_api_key():
 
 # ==================== 限流 ====================
 _rate_limits = {}  # key -> [count, window_start]
+_rate_limit_lock = threading.Lock()
 RATE_LIMIT_WINDOW = 60  # seconds
 RATE_LIMIT_MAX = 10  # max requests per window
 
 
 def check_rate_limit(key):
     """Simple in-memory rate limiter. Returns True if allowed."""
+    global _rate_limits
     now = time.time()
-    if key not in _rate_limits:
-        _rate_limits[key] = [1, now]
+    with _rate_limit_lock:
+        if key not in _rate_limits:
+            _rate_limits[key] = [1, now]
+            return True
+        count, start = _rate_limits[key]
+        if now - start > RATE_LIMIT_WINDOW:
+            _rate_limits[key] = [1, now]
+            return True
+        if count >= RATE_LIMIT_MAX:
+            return False
+        _rate_limits[key][0] += 1
         return True
-    count, start = _rate_limits[key]
-    if now - start > RATE_LIMIT_WINDOW:
-        _rate_limits[key] = [1, now]
-        return True
-    if count >= RATE_LIMIT_MAX:
-        return False
-    _rate_limits[key][0] += 1
-    return True
 
 
 # ==================== 登录限流 ====================
 _login_failures = {}  # ip -> [fail_count, last_fail_time]
+_login_failures_lock = threading.Lock()
 LOGIN_FAIL_MAX = 5
 LOGIN_LOCK_SECONDS = 900  # 15 minutes
 
@@ -273,49 +288,54 @@ LOGIN_LOCK_SECONDS = 900  # 15 minutes
 def check_login_limit(ip):
     """检查IP是否被登录限流锁定。返回 (allowed, remaining_seconds)"""
     now = time.time()
-    if ip in _login_failures:
-        count, last_time = _login_failures[ip]
-        if count >= LOGIN_FAIL_MAX:
-            elapsed = now - last_time
-            if elapsed < LOGIN_LOCK_SECONDS:
-                return False, int(LOGIN_LOCK_SECONDS - elapsed)
-            else:
-                _login_failures.pop(ip, None)
-                return True, 0
-    return True, 0
+    with _login_failures_lock:
+        if ip in _login_failures:
+            count, last_time = _login_failures[ip]
+            if count >= LOGIN_FAIL_MAX:
+                elapsed = now - last_time
+                if elapsed < LOGIN_LOCK_SECONDS:
+                    return False, int(LOGIN_LOCK_SECONDS - elapsed)
+                else:
+                    _login_failures.pop(ip, None)
+                    return True, 0
+        return True, 0
 
 
 def record_login_failure(ip):
     """记录一次登录失败"""
     now = time.time()
-    if ip in _login_failures:
-        count, _ = _login_failures[ip]
-        _login_failures[ip] = [count + 1, now]
-    else:
-        _login_failures[ip] = [1, now]
+    with _login_failures_lock:
+        if ip in _login_failures:
+            count, _ = _login_failures[ip]
+            _login_failures[ip] = [count + 1, now]
+        else:
+            _login_failures[ip] = [1, now]
 
 
 def reset_login_failures(ip):
-    """登录成功后重置失败计数"""
+    with _login_failures_lock:
+        _login_failures.pop(ip, None)
     _login_failures.pop(ip, None)
 
 
 # ==================== 内存缓存 ====================
 _cache = {}  # key -> (data, expire_time)
 _CACHE_MAX_SIZE = 500  # 最大缓存条目数，防止内存泄漏
+_cache_lock = threading.Lock()
 
 
 def _cleanup_cache():
     """清理过期条目，必要时淘汰最旧条目以控制内存"""
     now = time.time()
-    expired = [k for k, (_, expire) in _cache.items() if now >= expire]
-    for k in expired:
-        _cache.pop(k, None)
-    if len(_cache) > _CACHE_MAX_SIZE:
-        # FIFO 淘汰，只保留最新的一半
-        keep = list(_cache.items())[-_CACHE_MAX_SIZE // 2:]
-        _cache.clear()
-        _cache.update(keep)
+    with _cache_lock:
+        expired = [k for k, (_, expire) in _cache.items() if now >= expire]
+        for k in expired:
+            _cache.pop(k, None)
+        if len(_cache) > _CACHE_MAX_SIZE:
+            # FIFO 淘汰，只保留最新的一半
+            keep = list(_cache.items())[-_CACHE_MAX_SIZE // 2:]
+            _cache.clear()
+            _cache.update(keep)
 
 
 def cached(ttl=300):
@@ -325,14 +345,16 @@ def cached(ttl=300):
         def wrapper(*args, **kwargs):
             key = request.url
             now = time.time()
-            if len(_cache) > _CACHE_MAX_SIZE:
-                _cleanup_cache()
-            if key in _cache:
-                data, expire = _cache[key]
-                if now < expire:
-                    return data
+            with _cache_lock:
+                if len(_cache) > _CACHE_MAX_SIZE:
+                    _cleanup_cache()
+                if key in _cache:
+                    data, expire = _cache[key]
+                    if now < expire:
+                        return data
             result = f(*args, **kwargs)
-            _cache[key] = (result, now + ttl)
+            with _cache_lock:
+                _cache[key] = (result, now + ttl)
             return result
         wrapper.__name__ = f.__name__
         wrapper.__doc__ = f.__doc__
@@ -401,7 +423,7 @@ def login_page():
         session["user_id"] = user["id"]
         session["username"] = user["username"]
         session.permanent = True
-        # 重新生成 session ID，防止会话固定攻击
+        # 清空旧 session 后重新写入，防止会话固定攻击
         session.modified = True
         reset_login_failures(client_ip)
         # 更新最后登录时间
@@ -1819,7 +1841,10 @@ def api_admin_resources_batch():
             lines = []
             for it in items:
                 title = it.get("title") or it.get("note") or ""
-                lines.append(f"{title}	{it.get('source','')}	{it.get('url','')}	{it.get('password','')}")
+                # 导出时脱敏密码字段
+                pwd = it.get("password", "")
+                pwd_masked = pwd[:2] + "****" if pwd and len(pwd) > 2 else ("***" if pwd else "")
+                lines.append(f"{title}	{it.get('source','')}	{it.get('url','')}	{pwd_masked}")
             return jsonify({"ok": True, "data": "\n".join(lines), "count": len(items)})
 
         elif action == "update_quality":
