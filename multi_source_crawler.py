@@ -30,9 +30,9 @@ if not DB_PASSWORD:
 DB_NAME = os.environ.get("DB_NAME", "pan_resource")
 
 # Trakt.tv API Key
-TRAKT_CLIENT_ID = os.environ.get("TRAKT_CLIENT_ID")
+TRAKT_CLIENT_ID = os.environ.get("TRAKT_CLIENT_ID", "")
 if not TRAKT_CLIENT_ID:
-    raise RuntimeError("环境变量 TRAKT_CLIENT_ID 未设置")
+    log("⚠️ Trakt 未配置 (设置 TRAKT_CLIENT_ID 环境变量)，将跳过 Trakt 源")
 
 # TMDB API Key
 TMDB_API_KEY = os.environ.get("TMDB_API_KEY")
