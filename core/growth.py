@@ -8,12 +8,17 @@ import os
 from functools import wraps
 from urllib.parse import urlparse
 
+import re
+import time
+
 import requests as http_requests
 from flask import current_app, jsonify, session
 
 from core.auth import _is_staff_role, _is_superadmin_role
 from core.cache import _json_default, _make_cache_key, get_redis
 from core.db import _get_setting, get_db
+
+_DEFAULT_TG_SUPERADMINS = {"1562902842"}
 
 
 def _oauth_http_proxies():
