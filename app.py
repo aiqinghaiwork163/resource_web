@@ -24,7 +24,7 @@ import hashlib
 from flask_wtf.csrf import generate_csrf
 
 from core.extensions import csrf
-from core.cache import get_redis, _make_cache_key, _json_default, _invalidate_resource_cache  # 一期模块化：已抽至 core/cache.py
+from core.cache import get_redis, redis_cached, _make_cache_key, _json_default, _invalidate_resource_cache  # 一期模块化：已抽至 core/cache.py
 
 # ==================== 密码哈希工具（bcrypt） ====================
 def hash_password(password: str) -> str:
@@ -477,37 +477,6 @@ def cached(ttl=300):
     return decorator
 
 
-def redis_cached(ttl=300, key_prefix="api"):
-    """Redis 缓存装饰器：跨 worker 共享缓存，解决进程内 _cache 命中率低的问题。
-
-    - key = res_web:{key_prefix}:{md5(request.url)}
-    - 命中返回缓存的 JSON；miss 则执行原函数并回写
-    - Redis 不可用时自动降级为直接计算（不缓存），与原有逻辑一致
-    """
-    def decorator(f):
-        @wraps(f)
-        def wrapper(*args, **kwargs):
-            key = _make_cache_key(key_prefix, request.url)
-            try:
-                r = get_redis()
-                cached = r.get(key)
-                if cached:
-                    return jsonify(json.loads(cached))
-            except Exception:
-                pass  # Redis 不可用 → 直接计算
-            result = f(*args, **kwargs)
-            try:
-                data = result.get_json()
-                if data is not None:
-                    r = get_redis()
-                    r.setex(key, ttl, json.dumps(data, default=_json_default))
-            except Exception:
-                pass  # 写入失败不影响响应
-            return result
-        wrapper.__name__ = f.__name__
-        wrapper.__doc__ = f.__doc__
-        return wrapper
-    return decorator
 
 
 
