@@ -1,0 +1,8 @@
+{
+  "name": "deadlink",
+  "version": "1.0.0",
+  "title": "死链检测",
+  "description": "死链扫描与用户报错处理",
+  "entry": "register",
+  "enabled": true
+}
