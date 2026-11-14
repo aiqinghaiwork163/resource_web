@@ -1,0 +1,8 @@
+{
+  "name": "webmisc",
+  "version": "1.0.0",
+  "title": "页面与杂项",
+  "description": "管理页/文档/站点文件/图片代理/健康检查",
+  "entry": "register",
+  "enabled": true
+}
