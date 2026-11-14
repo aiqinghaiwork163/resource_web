@@ -302,8 +302,10 @@ from core.memcache import _CACHE_MAX_SIZE, _cache, _cleanup_cache, cached  # 二
 from core.ratelimit import LOGIN_FAIL_MAX, LOGIN_LOCK_SECONDS, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW, _login_failures, _login_failures_lock, _login_key, _rate_limits, _rate_limits_lock, check_login_limit, check_rate_limit  # 二期模块化
 from core.oplog import _log_op
 from core.growth import _oauth_http_proxies, _setting_db, _telegram_bot_token, _telegram_superadmin_ids, _telegram_required_chat, _tme_url, _telegram_search_bot, _telegram_channel, _growth_info, _favorites_gate_response, group_required_for_favorites, _telegram_user_in_required_group, _telegram_group_gate, _user_pass_internal_beta_gate, _telegram_api, _telegram_webhook_base, _public_site_url  # 二期模块化：TG/增长/门禁子系统已抽至 core/growth.py
+from core.growth import _ensure_growth_tables, _ensure_telegram_settings_keys  # auth 前置
+from core.query import _get_cached_filter_words  # auth 前置
 from core.growth import _ensure_telegram_id_column, _ensure_telegram_webhook, _telegram_bot_username, _telegram_webhook_secret  # 二期模块化回引
-from core.auth import REQUIRE_LOGIN, _norm_role, _is_superadmin_role, _is_staff_role, _is_admin_role, _grant_session, admin_required, _safe_next_url, login_required, hash_password, verify_password  # 二期模块化：通用鉴权已抽至 core/auth.py, hash_password, verify_password
+from core.auth import REQUIRE_LOGIN, _norm_role, _is_superadmin_role, _is_staff_role, _is_admin_role, _grant_session, admin_required, _safe_next_url, login_required, hash_password, verify_password, _build_oauth_redirect_uri, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_AUTHORIZATION_BASE_URL, GITHUB_TOKEN_URL, GITHUB_API_URL  # 二期模块化：通用鉴权已抽至 core/auth.py, hash_password, verify_password
 
 # 设置 secret_key（_get_setting 可用后）
 app.secret_key = _get_setting("secret_key") or os.environ.get("SECRET_KEY")
@@ -555,11 +557,6 @@ def login_page():
 
 
 # ==================== OAuth 2.0 (GitHub) ====================
-GITHUB_CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "")
-GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
-GITHUB_AUTHORIZATION_BASE_URL = "https://github.com/login/oauth/authorize"
-GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
-GITHUB_API_URL = "https://api.github.com/user"
 
 
 
@@ -600,14 +597,6 @@ def _get_oauth_github():
     )
 
 
-def _build_oauth_redirect_uri():
-    """动态构建重定向 URI，优先环境变量，否则用当前请求 Host"""
-    env_uri = os.environ.get("GITHUB_REDIRECT_URI", "")
-    if env_uri:
-        return env_uri
-    scheme = request.scheme
-    host = request.host
-    return f"{scheme}://{host}/login/github/callback"
 
 
 def _find_or_create_oauth_user(github_id, username, email):
@@ -676,31 +665,6 @@ def _mask_secret(val: str) -> str:
 
 
 
-def _ensure_telegram_settings_keys():
-    """确保后台可编辑的 TG 登录相关 settings 键存在"""
-    defaults = [
-        ("telegram_bot_token", "", "Telegram Login 用 Bot API Token"),
-        ("telegram_bot_username", "vaultdrive_bot", "网站登录用 Bot 用户名（不含@）；搜片引流另见 telegram_search_bot"),
-        ("telegram_superadmin_ids", "1562902842", "Telegram 超管 ID，逗号分隔"),
-        ("telegram_required_chat", "@heikuangchangshare", "仅该群成员可登录/注册（@群用户名或 -100 数字 ID；空=不限制）"),
-        ("telegram_search_bot", "tg38haokuangchang_bot", "搜片 Bot 用户名（引流展示，开发中）"),
-        ("telegram_channel", "@heikuangchang", "官方频道"),
-    ]
-    db = get_db()
-    try:
-        cur = db.cursor()
-        for k, v, desc in defaults:
-            cur.execute("SELECT `key` FROM settings WHERE `key`=%s", (k,))
-            if not cur.fetchone():
-                cur.execute(
-                    "INSERT INTO settings (`key`, value, description) VALUES (%s, %s, %s)",
-                    (k, v, desc),
-                )
-        db.commit()
-    except Exception as e:
-        app.logger.warning("ensure telegram settings: %s", e)
-    finally:
-        db.close()
 
 
 
@@ -722,34 +686,6 @@ def _ensure_telegram_settings_keys():
 GROWTH_MEMBER_GOAL = 10000
 
 
-def _ensure_growth_tables(cur=None):
-    own = cur is None
-    db = None
-    if own:
-        db = get_db()
-        cur = db.cursor()
-    try:
-        cur.execute(
-            """CREATE TABLE IF NOT EXISTS group_activity (
-                tg_id VARCHAR(32) NOT NULL,
-                day DATE NOT NULL,
-                PRIMARY KEY (tg_id, day),
-                INDEX idx_day (day)
-            )"""
-        )
-        cur.execute(
-            """CREATE TABLE IF NOT EXISTS group_member_snapshots (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                counted_at DATETIME NOT NULL,
-                member_count INT NOT NULL,
-                INDEX idx_counted (counted_at)
-            )"""
-        )
-        if own:
-            db.commit()
-    finally:
-        if own and db:
-            db.close()
 
 
 def _is_required_group_chat(chat: dict) -> bool:
@@ -1908,27 +1844,8 @@ def api_growth():
 
 # ==================== API: 来源统计 ====================
 
-_FW_CACHE_KEY = "_filter_words"
-_FW_CACHE_TTL = 300  # 300秒缓存
 
 
-def _get_cached_filter_words():
-    """从内存缓存获取filter_words列表，TTL 300秒"""
-    now = time.time()
-    if _FW_CACHE_KEY in _cache:
-        data, expire = _cache[_FW_CACHE_KEY]
-        if now < expire:
-            return data
-    # 缓存过期，从DB加载
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute("SELECT word FROM filter_words")
-        fwords = [r["word"] for r in cur.fetchall()]
-    finally:
-        db.close()
-    _cache[_FW_CACHE_KEY] = (fwords, now + _FW_CACHE_TTL)
-    return fwords
 
 
 def _clear_filter_words_cache():

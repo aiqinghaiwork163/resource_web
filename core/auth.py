@@ -108,3 +108,28 @@ def verify_password(password: str, stored_hash: str) -> bool:
             return True
         return False
     return False
+
+
+GITHUB_CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "")
+
+
+GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
+
+
+GITHUB_AUTHORIZATION_BASE_URL = "https://github.com/login/oauth/authorize"
+
+
+GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
+
+
+GITHUB_API_URL = "https://api.github.com/user"
+
+
+def _build_oauth_redirect_uri():
+    """动态构建重定向 URI，优先环境变量，否则用当前请求 Host"""
+    env_uri = os.environ.get("GITHUB_REDIRECT_URI", "")
+    if env_uri:
+        return env_uri
+    scheme = request.scheme
+    host = request.host
+    return f"{scheme}://{host}/login/github/callback"

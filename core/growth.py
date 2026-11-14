@@ -384,3 +384,60 @@ TG_BIND_TTL = 600  # 绑定码 10 分钟
 
 
 TG_BIND_PREFIX = "tg_bind:"
+
+
+def _ensure_growth_tables(cur=None):
+    own = cur is None
+    db = None
+    if own:
+        db = get_db()
+        cur = db.cursor()
+    try:
+        cur.execute(
+            """CREATE TABLE IF NOT EXISTS group_activity (
+                tg_id VARCHAR(32) NOT NULL,
+                day DATE NOT NULL,
+                PRIMARY KEY (tg_id, day),
+                INDEX idx_day (day)
+            )"""
+        )
+        cur.execute(
+            """CREATE TABLE IF NOT EXISTS group_member_snapshots (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                counted_at DATETIME NOT NULL,
+                member_count INT NOT NULL,
+                INDEX idx_counted (counted_at)
+            )"""
+        )
+        if own:
+            db.commit()
+    finally:
+        if own and db:
+            db.close()
+
+
+def _ensure_telegram_settings_keys():
+    """确保后台可编辑的 TG 登录相关 settings 键存在"""
+    defaults = [
+        ("telegram_bot_token", "", "Telegram Login 用 Bot API Token"),
+        ("telegram_bot_username", "vaultdrive_bot", "网站登录用 Bot 用户名（不含@）；搜片引流另见 telegram_search_bot"),
+        ("telegram_superadmin_ids", "1562902842", "Telegram 超管 ID，逗号分隔"),
+        ("telegram_required_chat", "@heikuangchangshare", "仅该群成员可登录/注册（@群用户名或 -100 数字 ID；空=不限制）"),
+        ("telegram_search_bot", "tg38haokuangchang_bot", "搜片 Bot 用户名（引流展示，开发中）"),
+        ("telegram_channel", "@heikuangchang", "官方频道"),
+    ]
+    db = get_db()
+    try:
+        cur = db.cursor()
+        for k, v, desc in defaults:
+            cur.execute("SELECT `key` FROM settings WHERE `key`=%s", (k,))
+            if not cur.fetchone():
+                cur.execute(
+                    "INSERT INTO settings (`key`, value, description) VALUES (%s, %s, %s)",
+                    (k, v, desc),
+                )
+        db.commit()
+    except Exception as e:
+        current_app.logger.warning("ensure telegram settings: %s", e)
+    finally:
+        db.close()
