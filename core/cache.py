@@ -1,0 +1,72 @@
+"""Redis 缓存层（自 app.py 抽离，一期模块化）。"""
+import hashlib
+import os
+
+from core.db import _get_setting  # get_redis 的密码兜底读 settings 表
+
+
+# ==================== Redis 缓存 ====================
+_redis_client = None
+
+def get_redis():
+    global _redis_client
+    if _redis_client is None:
+        import redis
+        _redis_client = redis.Redis(
+            host=os.environ.get("REDIS_HOST", "127.0.0.1"),
+            port=int(os.environ.get("REDIS_PORT", "6379")),
+            db=int(os.environ.get("REDIS_DB", "0")),
+            password=os.environ.get("REDIS_PASSWORD") or _get_setting("redis_password"),
+            socket_timeout=2,
+            socket_connect_timeout=2,
+        )
+    return _redis_client
+
+def _make_cache_key(*args):
+    """生成 Redis 缓存 key，保留第一个参数作为可扫描的前缀。
+
+    例如 _make_cache_key("resources", q, page) → res_web:resources:<md5>
+    前缀化后 _invalidate_resource_cache 才能用 scan_iter("res_web:resources:*")
+    精确清掉对应缓存（旧版本 key 无前缀，失效逻辑形同虚设）。
+    """
+    raw = "|".join(str(a) for a in args)
+    prefix = str(args[0]) if args else "k"
+    return f"res_web:{prefix}:" + hashlib.md5(raw.encode()).hexdigest()
+
+
+def _json_default(o):
+    """JSON 序列化兜底：datetime/date/Decimal 等非原生类型转字符串。
+
+    注意: 缓存写入用的是标准库 json.dumps，它不像 Flask 的 jsonify 那样
+    支持 datetime。缺少这个 default 会让 json.dumps 抛 TypeError，
+    进而被调用处的 except 静默吞掉，导致缓存永远写不进去。
+    """
+    import datetime as _dt
+    import decimal as _dec
+    if isinstance(o, (_dt.datetime, _dt.date, _dt.time)):
+        return o.isoformat()
+    if isinstance(o, _dt.timedelta):
+        return o.total_seconds()
+    if isinstance(o, _dec.Decimal):
+        return float(o)
+    if isinstance(o, (bytes, bytearray)):
+        return o.decode("utf-8", "replace")
+    return str(o)
+
+
+def _invalidate_resource_cache():
+    """导入/删除资源后清缓存：resources 列表 + stats/keywords/hot_searches 统计缓存"""
+    try:
+        r = get_redis()
+        # 清资源列表缓存
+        for key in r.scan_iter("res_web:resources:*"):
+            r.delete(key)
+        # 清 COUNT 缓存（写库后 total 会变）
+        for key in r.scan_iter("res_web:rcount:*"):
+            r.delete(key)
+        # 清统计类缓存（导入后 total/types/keywords/hot 都会变）
+        for prefix in ("res_web:stats:", "res_web:keywords:", "res_web:hot_searches:"):
+            for key in r.scan_iter(prefix + "*"):
+                r.delete(key)
+    except Exception:
+        pass
