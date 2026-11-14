@@ -314,6 +314,7 @@ def add_security_headers(response):
 from core.db import DB_CONFIG, get_db, db_session, _get_tmdb_api_key, _get_setting  # 一期模块化：已抽至 core/db.py
 from core.geo import _is_foreign_ip
 from core.query import _filter_words_condition, _merge_source
+from core.visits import _get_visit_counts, _incr_visit_counts
 from core.growth import _oauth_http_proxies, _setting_db, _telegram_bot_token, _telegram_superadmin_ids, _telegram_required_chat, _tme_url, _telegram_search_bot, _telegram_channel, _growth_info, _favorites_gate_response, group_required_for_favorites, _telegram_user_in_required_group, _telegram_group_gate, _user_pass_internal_beta_gate, _telegram_api, _telegram_webhook_base, _public_site_url  # 二期模块化：TG/增长/门禁子系统已抽至 core/growth.py
 from core.auth import REQUIRE_LOGIN, _norm_role, _is_superadmin_role, _is_staff_role, _is_admin_role, _grant_session, admin_required, _safe_next_url, login_required  # 二期模块化：通用鉴权已抽至 core/auth.py
 
@@ -2279,60 +2280,8 @@ def _visit_today_key():
     return f"{_VISIT_DAILY_PREFIX}{datetime.now().strftime('%Y-%m-%d')}"
 
 
-def _get_visit_counts():
-    """读取累计/今日访问；Redis 优先，settings 兜底并回填 Redis。"""
-    total, today = 0, 0
-    daily_key = _visit_today_key()
-    try:
-        r = get_redis()
-        raw = r.get(_VISIT_REDIS_KEY)
-        if raw is not None:
-            total = int(raw)
-        else:
-            total = int(_setting_db("total_visits", "0") or 0)
-            r.set(_VISIT_REDIS_KEY, total)
-        raw_d = r.get(daily_key)
-        today = int(raw_d) if raw_d is not None else 0
-    except Exception:
-        try:
-            total = int(_setting_db("total_visits", "0") or 0)
-        except (TypeError, ValueError):
-            total = 0
-        today = 0
-    return total, today
 
 
-def _incr_visit_counts():
-    """原子自增累计/今日访问，并持久化到 settings。"""
-    daily_key = _visit_today_key()
-    try:
-        r = get_redis()
-        # 首次从 DB 回填，避免 Redis 空 key 从 0 重新计
-        if r.get(_VISIT_REDIS_KEY) is None:
-            seed = int(_setting_db("total_visits", "0") or 0)
-            r.set(_VISIT_REDIS_KEY, seed)
-        total = int(r.incr(_VISIT_REDIS_KEY))
-        today = int(r.incr(daily_key))
-        r.expire(daily_key, 86400 * 3)
-        if total % 10 == 0:
-            _upsert_setting("total_visits", str(total), "累计访问量")
-        return total, today
-    except Exception:
-        # Redis 不可用时走 MySQL 原子更新
-        db = get_db()
-        try:
-            cur = db.cursor()
-            cur.execute(
-                "INSERT INTO settings (`key`, value, description) VALUES ('total_visits', '1', '累计访问量') "
-                "ON DUPLICATE KEY UPDATE value = CAST(value AS UNSIGNED) + 1"
-            )
-            db.commit()
-            cur.execute("SELECT value FROM settings WHERE `key`='total_visits'")
-            row = cur.fetchone()
-            total = int((row or {}).get("value") or 1)
-            return total, 0
-        finally:
-            db.close()
 
 
 @app.route("/api/visit", methods=["POST"])
