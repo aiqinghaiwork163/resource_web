@@ -1,0 +1,8 @@
+{
+  "name": "points",
+  "version": "1.0.0",
+  "title": "积分与签到",
+  "description": "积分调整/流水与每日签到",
+  "entry": "register",
+  "enabled": true
+}
