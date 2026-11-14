@@ -794,21 +794,6 @@ _DEFAULT_TG_SUPERADMINS = {"1562902842"}
 
 
 
-def _upsert_setting(key, value, description=None):
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute("SELECT `key` FROM settings WHERE `key`=%s", (key,))
-        if cur.fetchone():
-            cur.execute("UPDATE settings SET value=%s WHERE `key`=%s", (str(value), key))
-        else:
-            cur.execute(
-                "INSERT INTO settings (`key`, value, description) VALUES (%s, %s, %s)",
-                (key, str(value), description or ""),
-            )
-        db.commit()
-    finally:
-        db.close()
 
 
 
@@ -2237,12 +2222,9 @@ def api_growth():
 
 
 # ==================== 累计访问 ====================
-_VISIT_REDIS_KEY = "res_web:visits:total"
 _VISIT_DAILY_PREFIX = "res_web:visits:daily:"
 
 
-def _visit_today_key():
-    return f"{_VISIT_DAILY_PREFIX}{datetime.now().strftime('%Y-%m-%d')}"
 
 
 

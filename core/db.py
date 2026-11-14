@@ -106,3 +106,20 @@ def _get_setting(key, default=None):
     except Exception:
         pass
     return default
+
+
+def _upsert_setting(key, value, description=None):
+    db = get_db()
+    try:
+        cur = db.cursor()
+        cur.execute("SELECT `key` FROM settings WHERE `key`=%s", (key,))
+        if cur.fetchone():
+            cur.execute("UPDATE settings SET value=%s WHERE `key`=%s", (str(value), key))
+        else:
+            cur.execute(
+                "INSERT INTO settings (`key`, value, description) VALUES (%s, %s, %s)",
+                (key, str(value), description or ""),
+            )
+        db.commit()
+    finally:
+        db.close()
