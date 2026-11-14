@@ -315,6 +315,7 @@ from core.db import DB_CONFIG, get_db, db_session, _get_tmdb_api_key, _get_setti
 from core.geo import _is_foreign_ip
 from core.query import _filter_words_condition, _merge_source
 from core.visits import _get_visit_counts, _incr_visit_counts
+from core.oplog import _log_op
 from core.growth import _oauth_http_proxies, _setting_db, _telegram_bot_token, _telegram_superadmin_ids, _telegram_required_chat, _tme_url, _telegram_search_bot, _telegram_channel, _growth_info, _favorites_gate_response, group_required_for_favorites, _telegram_user_in_required_group, _telegram_group_gate, _user_pass_internal_beta_gate, _telegram_api, _telegram_webhook_base, _public_site_url  # 二期模块化：TG/增长/门禁子系统已抽至 core/growth.py
 from core.auth import REQUIRE_LOGIN, _norm_role, _is_superadmin_role, _is_staff_role, _is_admin_role, _grant_session, admin_required, _safe_next_url, login_required  # 二期模块化：通用鉴权已抽至 core/auth.py
 
@@ -3864,16 +3865,6 @@ def api_search_log():
         db.close()
 
 
-def _log_op(uid, username, action, detail, ip=None):
-    """记录操作日志的内部函数"""
-    try:
-        db = get_db()
-        cur = db.cursor()
-        cur.execute("INSERT INTO operation_logs (user_id, username, action, detail, ip) VALUES (%s, %s, %s, %s, %s)",
-                    (uid, username, action, detail, ip or request.remote_addr))
-        db.commit()
-        db.close()
-    except: pass
 
 
 # ==================== 管理员：待导入搜索词 ====================
