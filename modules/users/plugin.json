@@ -1,0 +1,8 @@
+{
+  "name": "users",
+  "version": "1.0.0",
+  "title": "用户管理",
+  "description": "用户与个人中心",
+  "entry": "register",
+  "enabled": true
+}

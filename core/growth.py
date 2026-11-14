@@ -378,3 +378,9 @@ def _telegram_webhook_secret():
     # 稳定派生，避免明文 token 进 URL
     material = f"{current_app.secret_key or 'vault'}:tg-webhook"
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+
+TG_BIND_TTL = 600  # 绑定码 10 分钟
+
+
+TG_BIND_PREFIX = "tg_bind:"
