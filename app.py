@@ -21,8 +21,9 @@ import json
 import bcrypt
 import hashlib
 
-from flask_wtf.csrf import CSRFProtect, generate_csrf
+from flask_wtf.csrf import generate_csrf
 
+from core.extensions import csrf
 from core.cache import get_redis, _make_cache_key, _json_default, _invalidate_resource_cache  # 一期模块化：已抽至 core/cache.py
 
 # ==================== 密码哈希工具（bcrypt） ====================
@@ -76,7 +77,7 @@ except Exception as _log_e:
     app.logger.warning("日志轮转初始化失败: %s", _log_e)
 
 # ==================== CSRF 保护 ====================
-csrf = CSRFProtect(app)
+csrf.init_app(app)  # 二期模块化：实例托管于 core/extensions.py
 # 允许 API 端点通过 Header 传递 CSRF token
 app.config['WTF_CSRF_HEADERS'] = ['X-CSRFToken', 'X-CSRF-Token']
 
