@@ -1,5 +1,6 @@
 """访问计数（自 app.py 抽离，二期模块化）：主页与后台仪表盘共用。"""
 import re
+from datetime import datetime
 
 from core.cache import get_redis
 from core.db import _upsert_setting, get_db
