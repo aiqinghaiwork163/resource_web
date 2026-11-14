@@ -1,0 +1,8 @@
+{
+  "name": "adminres",
+  "version": "1.0.0",
+  "title": "资源运维",
+  "description": "资源管理/查重/导入队列/待确认/清洗/去重",
+  "entry": "register",
+  "enabled": true
+}

@@ -68,3 +68,52 @@ def _incr_visit_counts():
             return total, 0
         finally:
             db.close()
+
+
+def _auto_scan_unchecked_bg(limit=50):
+    """并发扫描未检测的资源链接（自动多线程并发）"""
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        db = get_db()
+        cur = db.cursor()
+        cur.execute(
+            """SELECT id, source, url FROM resources 
+            WHERE (source NOT IN ('magnet','ed2k','other') AND url NOT LIKE 'magnet:%' AND url NOT LIKE 'ed2k:%') 
+              AND last_checked IS NULL 
+            ORDER BY id DESC LIMIT %s""", (limit,)
+        )
+        items = cur.fetchall()
+        db.close()
+
+        if not items:
+            return
+
+        def _check_and_update(item):
+            try:
+                url = item.get("url") or ""
+                source = (item.get("source") or "").lower()
+                rid = item.get("id")
+                if not url or not rid:
+                    return
+                status, code, msg = _check_single_link(url, source)
+                db2 = get_db()
+                try:
+                    cur2 = db2.cursor()
+                    cur2.execute("UPDATE resources SET last_checked=NOW(), link_status=%s WHERE id=%s", (status, rid))
+                    db2.commit()
+                finally:
+                    db2.close()
+            except Exception:
+                pass
+
+        with ThreadPoolExecutor(max_workers=15) as pool:
+            pool.map(_check_and_update, items)
+    except Exception:
+        pass
+
+
+def _check_single_link(url, source=""):
+    """委托给 services.link_checker（各盘官方/半官方 API）。"""
+    from services.link_checker import check_single_link
+
+    return check_single_link(url, source)

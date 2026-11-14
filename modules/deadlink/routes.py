@@ -29,7 +29,7 @@ from core.memcache import _cache, cached
 from core.oplog import _log_op
 from core.query import _filter_words_condition, _merge_source
 from core.ratelimit import check_rate_limit
-from core.visits import _get_visit_counts, _incr_visit_counts
+from core.visits import _get_visit_counts, _incr_visit_counts, _check_single_link
 
 bp = Blueprint("deadlink", __name__)
 
@@ -50,11 +50,6 @@ _bg_scan_state = {
 _bg_scan_stop_event = threading.Event()
 
 
-def _check_single_link(url, source=""):
-    """委托给 services.link_checker（各盘官方/半官方 API）。"""
-    from services.link_checker import check_single_link
-
-    return check_single_link(url, source)
 
 
 def _bg_scan_worker_thread(source_filter="", batch_size=1000, rescan_alive=False, stale_days=3):
