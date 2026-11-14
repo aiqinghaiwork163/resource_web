@@ -1,0 +1,8 @@
+{
+  "name": "engagement",
+  "version": "1.0.0",
+  "title": "互动数据",
+  "description": "搜索历史/点击/资源详情/分享/推荐",
+  "entry": "register",
+  "enabled": true
+}
