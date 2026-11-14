@@ -315,6 +315,8 @@ from core.db import DB_CONFIG, get_db, db_session, _get_tmdb_api_key, _get_setti
 from core.geo import _is_foreign_ip
 from core.query import _filter_words_condition, _merge_source
 from core.visits import _get_visit_counts, _incr_visit_counts
+from core.memcache import _CACHE_MAX_SIZE, _cache, _cleanup_cache, cached  # 二期模块化
+from core.ratelimit import LOGIN_FAIL_MAX, LOGIN_LOCK_SECONDS, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW, _login_failures, _login_failures_lock, _login_key, _rate_limits, _rate_limits_lock, check_login_limit, check_rate_limit  # 二期模块化
 from core.oplog import _log_op
 from core.growth import _oauth_http_proxies, _setting_db, _telegram_bot_token, _telegram_superadmin_ids, _telegram_required_chat, _tme_url, _telegram_search_bot, _telegram_channel, _growth_info, _favorites_gate_response, group_required_for_favorites, _telegram_user_in_required_group, _telegram_group_gate, _user_pass_internal_beta_gate, _telegram_api, _telegram_webhook_base, _public_site_url  # 二期模块化：TG/增长/门禁子系统已抽至 core/growth.py
 from core.auth import REQUIRE_LOGIN, _norm_role, _is_superadmin_role, _is_staff_role, _is_admin_role, _grant_session, admin_required, _safe_next_url, login_required  # 二期模块化：通用鉴权已抽至 core/auth.py
@@ -338,74 +340,15 @@ if not os.environ.get("DB_PASSWORD"):
 # 保证限流永远不会完全失效。
 import threading as _threading
 
-_rate_limits = {}  # 降级兜底: key -> [count, window_start]
-_rate_limits_lock = _threading.Lock()
-RATE_LIMIT_WINDOW = 60  # seconds
-RATE_LIMIT_MAX = 10  # max requests per window
 
 
-def check_rate_limit(key):
-    """通用限流。返回 True 表示放行。优先 Redis(跨 worker 共享)，失败降级内存。"""
-    try:
-        rkey = "res_web:rl:" + hashlib.md5(str(key).encode()).hexdigest()
-        r = get_redis()
-        cnt = r.incr(rkey)
-        if cnt == 1:
-            r.expire(rkey, RATE_LIMIT_WINDOW)
-        return cnt <= RATE_LIMIT_MAX
-    except Exception as e:
-        app.logger.warning("限流降级到内存 (Redis 不可用): %s", type(e).__name__)
-
-    now = time.time()
-    with _rate_limits_lock:
-        if key not in _rate_limits:
-            _rate_limits[key] = [1, now]
-            return True
-        count, start = _rate_limits[key]
-        if now - start > RATE_LIMIT_WINDOW:
-            _rate_limits[key] = [1, now]
-            return True
-        if count >= RATE_LIMIT_MAX:
-            return False
-        _rate_limits[key][0] += 1
-        return True
 
 
 # ==================== 登录限流 ====================
-_login_failures = {}  # 降级兜底: ip -> [fail_count, last_fail_time]
-_login_failures_lock = _threading.Lock()
-LOGIN_FAIL_MAX = 5
-LOGIN_LOCK_SECONDS = 900  # 15 minutes
 
 
-def _login_key(ip):
-    return "res_web:loginfail:" + hashlib.md5(str(ip).encode()).hexdigest()
 
 
-def check_login_limit(ip):
-    """检查IP是否被登录限流锁定。返回 (allowed, remaining_seconds)"""
-    try:
-        r = get_redis()
-        k = _login_key(ip)
-        cnt = r.get(k)
-        if cnt and int(cnt) >= LOGIN_FAIL_MAX:
-            ttl = r.ttl(k)
-            return False, max(int(ttl), 0) if ttl and ttl > 0 else 0
-        return True, 0
-    except Exception as e:
-        app.logger.warning("登录限流降级到内存 (Redis 不可用): %s", type(e).__name__)
-
-    now = time.time()
-    with _login_failures_lock:
-        if ip in _login_failures:
-            count, last_time = _login_failures[ip]
-            if count >= LOGIN_FAIL_MAX:
-                elapsed = now - last_time
-                if elapsed < LOGIN_LOCK_SECONDS:
-                    return False, int(LOGIN_LOCK_SECONDS - elapsed)
-                _login_failures.pop(ip, None)
-                return True, 0
-        return True, 0
 
 
 def record_login_failure(ip):
@@ -440,43 +383,10 @@ def reset_login_failures(ip):
 
 
 # ==================== 内存缓存 ====================
-_cache = {}  # key -> (data, expire_time)
-_CACHE_MAX_SIZE = 500  # 最大缓存条目数，防止内存泄漏
 
 
-def _cleanup_cache():
-    """清理过期条目，必要时淘汰最旧条目以控制内存"""
-    now = time.time()
-    expired = [k for k, (_, expire) in _cache.items() if now >= expire]
-    for k in expired:
-        _cache.pop(k, None)
-    if len(_cache) > _CACHE_MAX_SIZE:
-        # FIFO 淘汰，只保留最新的一半
-        keep = list(_cache.items())[-_CACHE_MAX_SIZE // 2:]
-        _cache.clear()
-        _cache.update(keep)
 
 
-def cached(ttl=300):
-    """简单内存缓存装饰器，ttl秒内返回缓存数据"""
-    def decorator(f):
-        @wraps(f)
-        def wrapper(*args, **kwargs):
-            key = request.url
-            now = time.time()
-            if len(_cache) > _CACHE_MAX_SIZE:
-                _cleanup_cache()
-            if key in _cache:
-                data, expire = _cache[key]
-                if now < expire:
-                    return data
-            result = f(*args, **kwargs)
-            _cache[key] = (result, now + ttl)
-            return result
-        wrapper.__name__ = f.__name__
-        wrapper.__doc__ = f.__doc__
-        return wrapper
-    return decorator
 
 
 
