@@ -441,3 +441,6 @@ def _ensure_telegram_settings_keys():
         current_app.logger.warning("ensure telegram settings: %s", e)
     finally:
         db.close()
+
+
+GROWTH_MEMBER_GOAL = 10000

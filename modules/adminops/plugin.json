@@ -1,0 +1,8 @@
+{
+  "name": "adminops",
+  "version": "1.0.0",
+  "title": "管理控制台",
+  "description": "仪表盘/设置/日志/过滤词/搜索日志",
+  "entry": "register",
+  "enabled": true
+}
