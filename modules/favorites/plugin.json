@@ -1,0 +1,8 @@
+{
+  "name": "favorites",
+  "version": "1.0.0",
+  "title": "收藏与片单",
+  "description": "资源收藏与 TMDB 海报片单（watchlist），内测群门禁",
+  "entry": "register",
+  "enabled": true
+}
