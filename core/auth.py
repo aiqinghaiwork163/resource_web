@@ -2,7 +2,10 @@
 
 只依赖 flask 与 core.db；业务门禁（如收藏的内测群校验）不放这里，随所属模块走。
 """
+import hashlib
 import os
+
+import bcrypt
 from functools import wraps
 
 from flask import jsonify, redirect, request, session
@@ -83,3 +86,25 @@ def login_required(f):
             return jsonify({"error": "请先登录", "login_required": True}), 401
         return redirect(f"/login?next={_safe_next_url(request.path)}")
     return decorated
+
+
+def hash_password(password: str) -> str:
+    """使用 bcrypt 对密码进行哈希"""
+    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """验证密码，兼容旧版 SHA256 哈希（迁移期）"""
+    if not stored_hash:
+        return False
+    # 新格式：bcrypt 哈希以 $2b$ 开头
+    if stored_hash.startswith('$2b$') or stored_hash.startswith('$2a$'):
+        return bcrypt.checkpw(password.encode('utf-8'), stored_hash.encode('utf-8'))
+    # 旧格式：SHA256 hex（64位十六进制字符串）
+    if len(stored_hash) == 64 and all(c in '0123456789abcdef' for c in stored_hash.lower()):
+        old_hash = hashlib.sha256(password.encode()).hexdigest()
+        if old_hash == stored_hash:
+            # 验证成功，自动迁移到 bcrypt
+            return True
+        return False
+    return False

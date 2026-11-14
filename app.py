@@ -27,25 +27,7 @@ from core.extensions import csrf
 from core.cache import get_redis, redis_cached, _make_cache_key, _json_default, _invalidate_resource_cache  # 一期模块化：已抽至 core/cache.py
 
 # ==================== 密码哈希工具（bcrypt） ====================
-def hash_password(password: str) -> str:
-    """使用 bcrypt 对密码进行哈希"""
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
-def verify_password(password: str, stored_hash: str) -> bool:
-    """验证密码，兼容旧版 SHA256 哈希（迁移期）"""
-    if not stored_hash:
-        return False
-    # 新格式：bcrypt 哈希以 $2b$ 开头
-    if stored_hash.startswith('$2b$') or stored_hash.startswith('$2a$'):
-        return bcrypt.checkpw(password.encode('utf-8'), stored_hash.encode('utf-8'))
-    # 旧格式：SHA256 hex（64位十六进制字符串）
-    if len(stored_hash) == 64 and all(c in '0123456789abcdef' for c in stored_hash.lower()):
-        old_hash = hashlib.sha256(password.encode()).hexdigest()
-        if old_hash == stored_hash:
-            # 验证成功，自动迁移到 bcrypt
-            return True
-        return False
-    return False
 
 app = Flask(__name__)
 # secret_key 在 _get_setting() 定义后设置（见下方）
@@ -320,7 +302,8 @@ from core.memcache import _CACHE_MAX_SIZE, _cache, _cleanup_cache, cached  # 二
 from core.ratelimit import LOGIN_FAIL_MAX, LOGIN_LOCK_SECONDS, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW, _login_failures, _login_failures_lock, _login_key, _rate_limits, _rate_limits_lock, check_login_limit, check_rate_limit  # 二期模块化
 from core.oplog import _log_op
 from core.growth import _oauth_http_proxies, _setting_db, _telegram_bot_token, _telegram_superadmin_ids, _telegram_required_chat, _tme_url, _telegram_search_bot, _telegram_channel, _growth_info, _favorites_gate_response, group_required_for_favorites, _telegram_user_in_required_group, _telegram_group_gate, _user_pass_internal_beta_gate, _telegram_api, _telegram_webhook_base, _public_site_url  # 二期模块化：TG/增长/门禁子系统已抽至 core/growth.py
-from core.auth import REQUIRE_LOGIN, _norm_role, _is_superadmin_role, _is_staff_role, _is_admin_role, _grant_session, admin_required, _safe_next_url, login_required  # 二期模块化：通用鉴权已抽至 core/auth.py
+from core.growth import _ensure_telegram_id_column, _ensure_telegram_webhook, _telegram_bot_username, _telegram_webhook_secret  # 二期模块化回引
+from core.auth import REQUIRE_LOGIN, _norm_role, _is_superadmin_role, _is_staff_role, _is_admin_role, _grant_session, admin_required, _safe_next_url, login_required  # 二期模块化：通用鉴权已抽至 core/auth.py, hash_password, verify_password
 
 # 设置 secret_key（_get_setting 可用后）
 app.secret_key = _get_setting("secret_key") or os.environ.get("SECRET_KEY")
@@ -690,10 +673,6 @@ TELEGRAM_AUTH_MAX_AGE = int(os.environ.get("TELEGRAM_AUTH_MAX_AGE", "86400"))
 
 
 
-def _telegram_bot_username():
-    """网站登录 Bot，固定 vaultdrive_bot；搜片引流用 _telegram_search_bot。"""
-    v = (_setting_db("telegram_bot_username") or os.environ.get("TELEGRAM_BOT_USERNAME") or "vaultdrive_bot").strip().lstrip("@")
-    return v or "vaultdrive_bot"
 
 
 
@@ -707,21 +686,6 @@ def _mask_secret(val: str) -> str:
     return s[:6] + "…" + s[-4:]
 
 
-def _ensure_telegram_id_column():
-    """幂等：确保 users.telegram_id 存在"""
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute("SHOW COLUMNS FROM users LIKE 'telegram_id'")
-        if not cur.fetchone():
-            cur.execute(
-                "ALTER TABLE users ADD COLUMN telegram_id VARCHAR(64) NULL UNIQUE AFTER github_id"
-            )
-            db.commit()
-    except Exception as e:
-        app.logger.warning("ensure telegram_id column: %s", e)
-    finally:
-        db.close()
 
 
 def _ensure_telegram_settings_keys():
@@ -1251,13 +1215,6 @@ TG_LOGIN_TTL = 600
 TG_LOGIN_PREFIX = "tg_login:"
 
 
-def _telegram_webhook_secret():
-    raw = (os.environ.get("TELEGRAM_WEBHOOK_SECRET") or "").strip()
-    if raw:
-        return raw
-    # 稳定派生，避免明文 token 进 URL
-    material = f"{app.secret_key or 'vault'}:tg-webhook"
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
 
 
 
@@ -1268,51 +1225,6 @@ def _telegram_api_proxies():
 
 
 
-def _ensure_telegram_webhook():
-    """幂等设置 webhook（Redis 标记，避免每次请求打 TG）"""
-    base = _telegram_webhook_base()
-    if not base or not _telegram_bot_token():
-        return False, "未配置公网域名或 Bot Token"
-    r = get_redis()
-    cache_key = "tg_webhook:ready:v3"
-    if r is not None:
-        try:
-            cached = r.get(cache_key)
-            if isinstance(cached, bytes):
-                cached = cached.decode()
-            if cached == base:
-                return True, "cached"
-        except Exception:
-            pass
-    secret = _telegram_webhook_secret()
-    hook = f"{base}/api/telegram/bot-webhook/{secret}"
-    try:
-        _telegram_api("setWebhook", {
-            "url": hook,
-            "allowed_updates": ["message", "inline_query"],
-            "drop_pending_updates": False,
-        })
-        try:
-            _telegram_api("setMyCommands", {
-                "commands": [
-                    {"command": "s", "description": "搜索资源，例：/s 流浪地球"},
-                    {"command": "search", "description": "搜索资源"},
-                    {"command": "help", "description": "使用说明"},
-                ]
-            })
-        except Exception as e:
-            app.logger.debug("setMyCommands: %s", e)
-        if r is not None:
-            try:
-                r.delete("tg_webhook:ready")
-                r.setex(cache_key, 86400, base)
-            except Exception:
-                pass
-        app.logger.info("Telegram webhook set: %s", hook)
-        return True, hook
-    except Exception as e:
-        app.logger.warning("setWebhook failed: %s", e)
-        return False, str(e)
 
 
 

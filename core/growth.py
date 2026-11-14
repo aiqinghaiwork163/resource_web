@@ -8,6 +8,7 @@ import os
 from functools import wraps
 from urllib.parse import urlparse
 
+import hashlib
 import re
 import time
 
@@ -298,3 +299,82 @@ def _telegram_webhook_base():
 
 def _public_site_url():
     return (_telegram_webhook_base() or "https://vault.aaaaaaaa.host").rstrip("/")
+
+
+def _ensure_telegram_id_column():
+    """幂等：确保 users.telegram_id 存在"""
+    db = get_db()
+    try:
+        cur = db.cursor()
+        cur.execute("SHOW COLUMNS FROM users LIKE 'telegram_id'")
+        if not cur.fetchone():
+            cur.execute(
+                "ALTER TABLE users ADD COLUMN telegram_id VARCHAR(64) NULL UNIQUE AFTER github_id"
+            )
+            db.commit()
+    except Exception as e:
+        current_app.logger.warning("ensure telegram_id column: %s", e)
+    finally:
+        db.close()
+
+
+def _ensure_telegram_webhook():
+    """幂等设置 webhook（Redis 标记，避免每次请求打 TG）"""
+    base = _telegram_webhook_base()
+    if not base or not _telegram_bot_token():
+        return False, "未配置公网域名或 Bot Token"
+    r = get_redis()
+    cache_key = "tg_webhook:ready:v3"
+    if r is not None:
+        try:
+            cached = r.get(cache_key)
+            if isinstance(cached, bytes):
+                cached = cached.decode()
+            if cached == base:
+                return True, "cached"
+        except Exception:
+            pass
+    secret = _telegram_webhook_secret()
+    hook = f"{base}/api/telegram/bot-webhook/{secret}"
+    try:
+        _telegram_api("setWebhook", {
+            "url": hook,
+            "allowed_updates": ["message", "inline_query"],
+            "drop_pending_updates": False,
+        })
+        try:
+            _telegram_api("setMyCommands", {
+                "commands": [
+                    {"command": "s", "description": "搜索资源，例：/s 流浪地球"},
+                    {"command": "search", "description": "搜索资源"},
+                    {"command": "help", "description": "使用说明"},
+                ]
+            })
+        except Exception as e:
+            current_app.logger.debug("setMyCommands: %s", e)
+        if r is not None:
+            try:
+                r.delete("tg_webhook:ready")
+                r.setex(cache_key, 86400, base)
+            except Exception:
+                pass
+        current_app.logger.info("Telegram webhook set: %s", hook)
+        return True, hook
+    except Exception as e:
+        current_app.logger.warning("setWebhook failed: %s", e)
+        return False, str(e)
+
+
+def _telegram_bot_username():
+    """网站登录 Bot，固定 vaultdrive_bot；搜片引流用 _telegram_search_bot。"""
+    v = (_setting_db("telegram_bot_username") or os.environ.get("TELEGRAM_BOT_USERNAME") or "vaultdrive_bot").strip().lstrip("@")
+    return v or "vaultdrive_bot"
+
+
+def _telegram_webhook_secret():
+    raw = (os.environ.get("TELEGRAM_WEBHOOK_SECRET") or "").strip()
+    if raw:
+        return raw
+    # 稳定派生，避免明文 token 进 URL
+    material = f"{current_app.secret_key or 'vault'}:tg-webhook"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
