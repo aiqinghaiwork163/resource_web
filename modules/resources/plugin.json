@@ -1,0 +1,8 @@
+{
+  "name": "resources",
+  "version": "1.0.0",
+  "title": "资源搜索",
+  "description": "资源搜索与聚合含在线搜索引擎",
+  "entry": "register",
+  "enabled": true
+}
