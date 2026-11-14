@@ -1,0 +1,8 @@
+{
+  "name": "admincrawl",
+  "version": "1.0.0",
+  "title": "元数据爬虫",
+  "description": "TMDB/OMDB/多源爬取任务",
+  "entry": "register",
+  "enabled": true
+}
