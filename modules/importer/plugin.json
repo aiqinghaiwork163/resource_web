@@ -1,0 +1,8 @@
+{
+  "name": "importer",
+  "version": "1.0.0",
+  "title": "导入与在线搜索",
+  "description": "批量导入/在线搜索状态/TMDB",
+  "entry": "register",
+  "enabled": true
+}
