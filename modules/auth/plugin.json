@@ -1,0 +1,8 @@
+{
+  "name": "auth",
+  "version": "1.0.0",
+  "title": "登录与注册",
+  "description": "登录/注册/Telegram/GitHub/邮箱全家",
+  "entry": "register",
+  "enabled": true
+}
