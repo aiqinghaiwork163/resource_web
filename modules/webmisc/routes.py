@@ -1,5 +1,6 @@
 """模块 webmisc 路由（自 app.py 抽离，二期模块化）。"""
 import hashlib
+from collections import OrderedDict
 import html as html_mod
 import json
 import os
