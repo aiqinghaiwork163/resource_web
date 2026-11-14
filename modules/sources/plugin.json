@@ -1,0 +1,8 @@
+{
+  "name": "sources",
+  "version": "1.0.0",
+  "title": "资源来源",
+  "description": "来源统计与后台来源管理",
+  "entry": "register",
+  "enabled": true
+}
