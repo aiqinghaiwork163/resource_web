@@ -1349,63 +1349,10 @@ def api_recommendations():
 
 
 # ── ⑤ 关键词订阅 ──
-@app.route("/api/subscriptions")
-def api_subscriptions():
-    """获取当前用户的关键词订阅"""
-    uid = session.get("user_id")
-    if not uid:
-        return jsonify({"items": []})
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute(
-            "SELECT id, keyword, created_at FROM subscriptions "
-            "WHERE user_id = %s ORDER BY created_at DESC", (uid,)
-        )
-        return jsonify({"items": cur.fetchall()})
-    finally:
-        db.close()
 
 
-@app.route("/api/subscriptions", methods=["POST"])
-@csrf.exempt
-def api_subscription_add():
-    """添加关键词订阅"""
-    uid = session.get("user_id")
-    if not uid:
-        return jsonify({"error": "请先登录"}), 401
-    data = request.get_json() or {}
-    keyword = (data.get("keyword") or "").strip()
-    if not keyword:
-        return jsonify({"error": "请输入关键词"}), 400
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute(
-            "INSERT IGNORE INTO subscriptions (user_id, keyword) VALUES (%s, %s)",
-            (uid, keyword)
-        )
-        db.commit()
-        return jsonify({"ok": True})
-    finally:
-        db.close()
 
 
-@app.route("/api/subscriptions/<int:sid>", methods=["DELETE"])
-@csrf.exempt
-def api_subscription_del(sid):
-    """取消关键词订阅"""
-    uid = session.get("user_id")
-    if not uid:
-        return jsonify({"error": "请先登录"}), 401
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute("DELETE FROM subscriptions WHERE id = %s AND user_id = %s", (sid, uid))
-        db.commit()
-        return jsonify({"ok": True})
-    finally:
-        db.close()
 
 
 # ── ⑧ 资源分享 ──
@@ -2936,25 +2883,6 @@ def api_admin_sub_push_check():
         db.close()
 
 
-@app.route("/api/subscriptions/new_count")
-def api_subscriptions_new_count():
-    uid = session.get("user_id")
-    if not uid:
-        return jsonify({"login": False, "total": 0, "items": []})
-    db = get_db()
-    try:
-        from services import home_feed as hf
-        cur = db.cursor()
-        summary = hf.personal_summary(cur, int(uid))
-        return jsonify({
-            "login": True,
-            "total": summary.get("subscription_new_total") or 0,
-            "items": summary.get("subscriptions") or [],
-        })
-    except Exception as e:
-        return jsonify({"login": True, "total": 0, "items": [], "error": str(e)}), 500
-    finally:
-        db.close()
 
 
 # ==================== Static Files ====================

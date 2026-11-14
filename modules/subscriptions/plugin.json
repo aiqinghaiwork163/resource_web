@@ -1,0 +1,8 @@
+{
+  "name": "subscriptions",
+  "version": "1.0.0",
+  "title": "订阅追更",
+  "description": "关键词订阅与上新计数",
+  "entry": "register",
+  "enabled": true
+}
