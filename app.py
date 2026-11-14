@@ -313,6 +313,7 @@ def add_security_headers(response):
 
 from core.db import DB_CONFIG, get_db, db_session, _get_tmdb_api_key, _get_setting  # 一期模块化：已抽至 core/db.py
 from core.geo import _is_foreign_ip
+from core.query import _filter_words_condition, _merge_source
 from core.growth import _oauth_http_proxies, _setting_db, _telegram_bot_token, _telegram_superadmin_ids, _telegram_required_chat, _tme_url, _telegram_search_bot, _telegram_channel, _growth_info, _favorites_gate_response, group_required_for_favorites, _telegram_user_in_required_group, _telegram_group_gate, _user_pass_internal_beta_gate, _telegram_api, _telegram_webhook_base, _public_site_url  # 二期模块化：TG/增长/门禁子系统已抽至 core/growth.py
 from core.auth import REQUIRE_LOGIN, _norm_role, _is_superadmin_role, _is_staff_role, _is_admin_role, _grant_session, admin_required, _safe_next_url, login_required  # 二期模块化：通用鉴权已抽至 core/auth.py
 
@@ -2571,11 +2572,6 @@ def api_resources():
 
 
 # ==================== API: 来源统计 ====================
-def _merge_source(src):
-    """把 plugin:xxx 归类到主网盘类型"""
-    if src.startswith("plugin:"):
-        return "other"
-    return src
 
 _FW_CACHE_KEY = "_filter_words"
 _FW_CACHE_TTL = 300  # 300秒缓存
@@ -2606,12 +2602,6 @@ def _clear_filter_words_cache():
     _invalidate_resource_cache()
 
 
-def _filter_words_condition(cur):
-    """
-    v2: 结构化优化，放弃 70+ NOT LIKE 全表扫。
-    直接利用 DB 层新增的 is_filtered = 0 字段查询。
-    """
-    return "is_filtered = 0", []
 
 
 @app.route("/api/sources")
