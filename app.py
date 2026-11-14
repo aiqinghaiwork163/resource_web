@@ -312,6 +312,7 @@ def add_security_headers(response):
 
 
 from core.db import DB_CONFIG, get_db, db_session, _get_tmdb_api_key, _get_setting  # 一期模块化：已抽至 core/db.py
+from core.geo import _is_foreign_ip
 from core.auth import REQUIRE_LOGIN, _norm_role, _is_superadmin_role, _is_staff_role, _is_admin_role, _grant_session, admin_required, _safe_next_url, login_required  # 二期模块化：通用鉴权已抽至 core/auth.py
 
 # 设置 secret_key（_get_setting 可用后）
@@ -986,60 +987,6 @@ def _telegram_channel() -> str:
 
 
 
-def _is_foreign_ip(client_ip: str) -> bool:
-    """精准判断客户端是否为境外 IP。国内 IP / 内网 IP 均返回 False（隐藏 TG 登录）。"""
-    import ipaddress
-    if not client_ip:
-        return False
-    try:
-        ip_obj = ipaddress.ip_address(client_ip.strip())
-        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved:
-            return False
-    except Exception:
-        return False
-
-    r = get_redis()
-    cache_key = f"res_web:ip_geo:{client_ip}"
-    if r:
-        try:
-            cached = r.get(cache_key)
-            if cached:
-                return cached.decode("utf-8") == "foreign"
-        except Exception:
-            pass
-
-    # 双通道地理位置解析
-    is_foreign = False
-    try:
-        import urllib.request
-        # 1. 优先查国内权威库 pconline，国内 IP 100% 极速命中
-        req = urllib.request.Request(
-            f"http://whois.pconline.com.cn/ipJson.jsp?ip={client_ip}&json=true",
-            headers={"User-Agent": "Mozilla/5.0"}
-        )
-        with urllib.request.urlopen(req, timeout=1.2) as resp:
-            data = json.loads(resp.read().decode("gbk", errors="ignore"))
-            if data.get("proCode") and data.get("proCode") != "999999":
-                is_foreign = False
-            else:
-                # 2. 非国内库省份时，查 ip-api
-                req2 = urllib.request.Request(
-                    f"http://ip-api.com/json/{client_ip}?fields=countryCode",
-                    headers={"User-Agent": "Mozilla/5.0"}
-                )
-                with urllib.request.urlopen(req2, timeout=1.2) as resp2:
-                    d2 = json.loads(resp2.read().decode("utf-8"))
-                    is_foreign = bool(d2.get("countryCode") and d2.get("countryCode") != "CN")
-    except Exception:
-        is_foreign = False
-
-    if r:
-        try:
-            r.setex(cache_key, 86400, "foreign" if is_foreign else "china")
-        except Exception:
-            pass
-
-    return is_foreign
 
 def _growth_info() -> dict:
     """首页/登录/收藏拦截共用的引流文案。"""
@@ -4203,123 +4150,14 @@ def api_register():
         db.close()
 
 
-# ==================== API: 公告管理 ====================
-@app.route("/api/announcements")
-def api_announcements():
-    """获取当前生效的公告（公开），国内访问自动过滤敏感 TG 提示文案"""
-    # 历史遗漏：announcements 表从未建过，导致首页每次加载必现 500（见审计）。
-    _ensure_announcements_table()
-    client_ip = request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
-    is_foreign = _is_foreign_ip(client_ip)
-
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute(
-            "SELECT id, title, content, type FROM announcements WHERE active=1 AND (start_time IS NULL OR start_time <= NOW()) AND (end_time IS NULL OR end_time >= NOW()) ORDER BY id DESC LIMIT 1"
-        )
-        row = cur.fetchone()
-        if not row:
-            return jsonify({})
-
-        content = str(row["content"] or "")
-        # 国内访问时，自动净化过滤 TG / Bot 敏感提示
-        if not is_foreign:
-            content = content.replace("先进本群，私聊 @vaultdrive_bot 发片名即可搜，或", "")
-            content = content.replace("私聊 @vaultdrive_bot 发片名即可搜，或", "")
-            content = content.replace("先进本群，私聊 @vaultdrive_bot 发片名即可搜，", "")
-            content = content.replace("私聊 @vaultdrive_bot 发片名即可搜", "")
-            content = content.replace("先进本群，", "")
-            content = content.strip()
-
-        return jsonify({
-            "id": row["id"],
-            "title": row["title"],
-            "content": content,
-            "type": row["type"],
-        })
-    finally:
-        db.close()
 
 
-@app.route("/api/admin/announcements")
-@admin_required
-def api_admin_announcements():
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute("SELECT id, title, content, type, active, start_time, end_time, created_at, updated_at FROM announcements ORDER BY id DESC")
-        items = cur.fetchall()
-        for i in items:
-            i["start_time"] = str(i["start_time"]) if i.get("start_time") else ""
-            i["end_time"] = str(i["end_time"]) if i.get("end_time") else ""
-            i["created_at"] = str(i["created_at"]) if i.get("created_at") else ""
-            i["updated_at"] = str(i["updated_at"]) if i.get("updated_at") else ""
-        return jsonify({"items": items})
-    finally:
-        db.close()
 
 
-@app.route("/api/admin/announcements", methods=["POST"])
-@admin_required
-def api_admin_announcements_create():
-    data = request.get_json() or {}
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute(
-            "INSERT INTO announcements (title, content, type, active, start_time, end_time) VALUES (%s,%s,%s,%s,%s,%s)",
-            (
-                data.get("title", ""),
-                data.get("content", ""),
-                data.get("type", "banner"),
-                1 if data.get("active", True) else 0,
-                data.get("start_time") or None,
-                data.get("end_time") or None,
-            ),
-        )
-        db.commit()
-        return jsonify({"ok": True, "id": cur.lastrowid})
-    finally:
-        db.close()
 
 
-@app.route("/api/admin/announcements/<int:aid>", methods=["POST"])
-@admin_required
-def api_admin_announcements_update(aid):
-    data = request.get_json() or {}
-    db = get_db()
-    try:
-        cur = db.cursor()
-        sets, vals = [], []
-        for k in ("title", "content", "type", "start_time", "end_time"):
-            if k in data:
-                sets.append(f"{k}=%s")
-                vals.append(data[k])
-        if "active" in data:
-            sets.append("active=%s")
-            vals.append(1 if data["active"] else 0)
-        if not sets:
-            return jsonify({"error": "无有效字段"}), 400
-        vals.append(aid)
-        cur.execute(f"UPDATE announcements SET {','.join(sets)} WHERE id=%s", vals)
-        db.commit()
-        return jsonify({"ok": True, "affected": cur.rowcount})
-    finally:
-        db.close()
 
 
-@app.route("/api/admin/announcements/<int:aid>", methods=["DELETE"])
-@admin_required
-def api_admin_announcements_delete(aid):
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute("DELETE FROM announcements WHERE id=%s", (aid,))
-        db.commit()
-        return jsonify({"ok": True, "affected": cur.rowcount})
-    finally:
-        db.close()
 
 
 # ==================== API: 资源来源管理 ====================
@@ -4535,38 +4373,6 @@ def _ensure_watchlist_table():
         db.close()
 
 
-def _ensure_announcements_table():
-    """公告表：历史上漏建 CREATE TABLE，导致首页 /api/announcements 必现 500。
-
-    列名以 app.py 内实际 SELECT/INSERT/UPDATE 用到的为准：
-      id, title, content, type, active, start_time, end_time, created_at, updated_at
-    幂等（IF NOT EXISTS）；失败只告警不抛，不影响请求。
-    """
-    db = get_db()
-    try:
-        cur = db.cursor()
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS announcements (
-              id BIGINT NOT NULL AUTO_INCREMENT,
-              title VARCHAR(255) NOT NULL DEFAULT '',
-              content MEDIUMTEXT NULL,
-              type VARCHAR(32) NOT NULL DEFAULT 'text',
-              active TINYINT(1) NOT NULL DEFAULT 1,
-              start_time DATETIME NULL DEFAULT NULL,
-              end_time DATETIME NULL DEFAULT NULL,
-              created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-              updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-              PRIMARY KEY (id),
-              KEY idx_active_window (active, start_time, end_time)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            """
-        )
-        db.commit()
-    except Exception as e:
-        app.logger.warning("ensure announcements table: %s", e)
-    finally:
-        db.close()
 
 
 @app.route("/api/watchlist")
@@ -7792,3 +7598,8 @@ def api_admin_system_flush_cache():
     except Exception as e:
         app.logger.exception("flush_cache failed")
         return jsonify({"ok": False, "error": str(e)}), 500
+
+
+# ==================== 插件装配（二期模块化） ====================
+from modules import register_modules as _register_modules
+_register_modules(app)

@@ -1,0 +1,8 @@
+{
+  "name": "announcements",
+  "version": "1.0.0",
+  "title": "公告管理",
+  "description": "站点公告的公开读取与后台 CRUD",
+  "entry": "register",
+  "enabled": true
+}
