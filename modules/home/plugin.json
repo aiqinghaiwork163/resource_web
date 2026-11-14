@@ -1,0 +1,8 @@
+{
+  "name": "home",
+  "version": "1.0.0",
+  "title": "主页与统计",
+  "description": "主页、站点统计、访问计数、热搜与分类标签",
+  "entry": "register",
+  "enabled": true
+}
