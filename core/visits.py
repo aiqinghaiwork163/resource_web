@@ -7,6 +7,7 @@ from core.growth import _setting_db
 
 
 _VISIT_REDIS_KEY = "res_web:visits:total"
+_VISIT_DAILY_PREFIX = "res_web:visits:daily:"
 
 def _visit_today_key():
     return f"{_VISIT_DAILY_PREFIX}{datetime.now().strftime('%Y-%m-%d')}"

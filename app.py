@@ -2222,7 +2222,6 @@ def api_growth():
 
 
 # ==================== 累计访问 ====================
-_VISIT_DAILY_PREFIX = "res_web:visits:daily:"
 
 
 
