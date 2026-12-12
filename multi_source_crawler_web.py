@@ -17,7 +17,7 @@ import requests
 import pymysql
 
 STATUS_FILE = "/app/data/multi_source_status.json"
-SEARCH_API = os.environ.get("SEARCH_API", "https://ps.aiqinghaiwork.cn/api/search")
+SEARCH_API = os.environ.get("SEARCH_API", "***REMOVED***")
 DB_CONFIG = {
     "host": os.environ.get("DB_HOST", "resource_db"),
     "port": int(os.environ.get("DB_PORT", "3306")),
