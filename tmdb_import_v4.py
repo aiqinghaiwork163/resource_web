@@ -12,6 +12,7 @@ import sys
 import json
 import time
 import socket
+import subprocess
 import threading
 from datetime import datetime
 
@@ -24,8 +25,10 @@ SEARCH_APIS = [
     if u.strip()
 ] or []
 # Fallback endpoints from DB settings / app config (primary in .env may be stale/dead).
-for _u in ("https://pansou.42078207.qzz.io/api/search",
-           "https://pansou.42078207.xyz/api/search"):
+# Public pansou mirrors are DNS-blackholed / TLS-filtered from this host; the
+# local Docker pansou instance is the working backend. Its IP is resolved
+# dynamically at startup (see _pansou_container_ip) because it changes on restart.
+for _u in ("http://10.200.1.5:8888/api/search",):
     if _u not in SEARCH_APIS:
         SEARCH_APIS.append(_u)
 
@@ -96,6 +99,41 @@ def save_progress(path, imported, last_index):
         json.dump({"imported": imported, "last_index": last_index, "date": _today_str()}, f)
 
 
+def _pansou_container_ip():
+    """Resolve the local pansou container's current IP.
+
+    The container IP changes on every restart (10.200.1.8 -> 10.200.1.5, ...),
+    so a hardcoded address goes stale and every search silently fails.
+    """
+    for cmd in (
+        ["docker", "inspect", "-f",
+         "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+         "resource_web_n200_pansou"],
+        ["docker", "inspect", "-f",
+         "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+         "pansou"],
+    ):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+            ip = out.stdout.strip().split()[0] if out.stdout.strip() else ""
+            if ip:
+                return ip
+        except Exception:
+            continue
+    return None
+
+
+# Resolve live container IP and prepend it as the preferred endpoint.
+_pansou_ip = _pansou_container_ip()
+if _pansou_ip:
+    _live = f"http://{_pansou_ip}:8888/api/search"
+    if _live not in SEARCH_APIS:
+        SEARCH_APIS.insert(0, _live)
+    log(f"✅ 本地 pansou 已连接: {_live}")
+else:
+    log("⚠ 无法解析本地 pansou 容器 IP，仅使用静态端点")
+
+
 # Cloudflare-backed search hosts fail TLS through the system HTTP proxy
 # (SSLZeroReturnError). Bypass proxy env for these hosts.
 _SESSION = requests.Session()
@@ -121,30 +159,46 @@ def search_api_with_timeout(kw, timeout=SEARCH_TIMEOUT):
 
     Cloudflare-backed hosts intermittently drop TLS (SSLZeroReturnError),
     so a single failed attempt must not abort the batch.
+
+    If every endpoint fails (e.g. the local pansou container restarted and
+    changed IP), re-resolve the container IP once and retry before giving up.
     """
-    result = [None]
+    for round_no in (1, 2):
+        result = [None]
 
-    def target():
-        for url in SEARCH_APIS:
-            payload = _post_search(url, kw, timeout)
-            if payload is not None:
-                result[0] = payload
-                return
+        def target():
+            for url in SEARCH_APIS:
+                payload = _post_search(url, kw, timeout)
+                if payload is not None:
+                    result[0] = payload
+                    return
 
-    t = threading.Thread(target=target)
-    t.start()
-    t.join(timeout * len(SEARCH_APIS) + 15)
-    if t.is_alive():
-        log(f"  ⚠ 搜[{kw}]: timeout after {timeout}s")
-        return []
-    if result[0] is None:
-        log(f"  ✗ 搜[{kw}]: 所有搜索接口均失败")
-        return []
-    merged = result[0].get("data", {}).get("merged_by_type", {})
-    items = []
-    for src, its in merged.items():
-        items.extend(its)
-    return items
+        t = threading.Thread(target=target)
+        t.start()
+        t.join(timeout * len(SEARCH_APIS) + 15)
+        if t.is_alive():
+            log(f"  ⚠ 搜[{kw}]: timeout after {timeout}s")
+            return []
+        if result[0] is not None:
+            merged = result[0].get("data", {}).get("merged_by_type", {})
+            items = []
+            for src, its in merged.items():
+                items.extend(its)
+            return items
+
+        # All endpoints failed -> maybe the container IP moved. Re-resolve.
+        if round_no == 1:
+            new_ip = _pansou_container_ip()
+            if new_ip:
+                live = f"http://{new_ip}:8888/api/search"
+                if live not in SEARCH_APIS:
+                    SEARCH_APIS.insert(0, live)
+                log(f"  ↻ 搜[{kw}]: 重解析 pansou IP -> {new_ip}，重试一次")
+                continue
+            log(f"  ↻ 搜[{kw}]: 重解析 pansou IP 失败，重试一次")
+
+    log(f"  ✗ 搜[{kw}]: 所有搜索接口均失败")
+    return []
 
 
 _INSERT_SQL = (

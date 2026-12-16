@@ -22,6 +22,17 @@ fi
 export TMDB_API_KEY DB_PASSWORD DB_HOST DB_PORT DB_USER DB_NAME SEARCH_API SEARCH_API_2 SEARCH_API_3
 
 LOG=/tmp/tmdb_workflow.log
+LOCK=/tmp/tmdb_workflow.lock
+
+# Single-instance lock: concurrent runs fight over the same progress file,
+# DB rows and log file, which orphans processes and corrupts progress.
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  echo "[$(date '+%H:%M:%S')] ABORT: another TMDB workflow instance is already running (lock: $LOCK)" >> "$LOG"
+  echo "已有工作流在运行，本次跳过。" >&2
+  exit 3
+fi
+
 echo "[$(date '+%H:%M:%S')] Starting TMDB workflow v5" > "$LOG"
 
 # Phase 1: Collect titles (使用v5版本，带重试)
