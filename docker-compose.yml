@@ -40,19 +40,38 @@ services:
       [
         "gunicorn",
         "--bind", "0.0.0.0:5000",
-        "--workers", "4",
-        "--threads", "2",
+        "--workers", "8",
+        "--threads", "4",
+        "--worker-class", "gthread",
         "--timeout", "60",
+        "--graceful-timeout", "30",
+        "--keep-alive", "5",
+        "--max-requests", "1000",
+        "--max-requests-jitter", "50",
         # 只读根文件系统下 gunicorn 控制 socket 无法写入 /.gunicorn
         "--no-control-socket",
         # worker 心跳临时目录（只读根 + tmpfs）
         "--worker-tmp-dir", "/tmp",
         "--access-logfile", "-",
+        "--error-logfile", "-",
         "app:app",
       ]
     networks:
       - resource_web_resource-net
       - resource_db_default
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+          cpus: '4'
+        reservations:
+          memory: 512m
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/visit', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       redis:
         condition: service_healthy
@@ -221,7 +240,10 @@ services:
       redis-server
       --appendonly yes
       --maxmemory 512mb
-      --maxmemory-policy volatile-lru
+      --maxmemory-policy allkeys-lru
+      --tcp-backlog 511
+      --timeout 300
+      --tcp-keepalive 60
     volumes:
       - resource_web_redis_data:/data
     networks:

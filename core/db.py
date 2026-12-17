@@ -1,5 +1,7 @@
 """数据库层（自 app.py 抽离，一期模块化）：连接池、get_db、db_session、settings 读取。"""
 import os
+import threading
+import time
 
 import pymysql
 import pymysql.cursors
@@ -24,9 +26,9 @@ from dbutils.pooled_db import PooledDB
 
 _pool = PooledDB(
     creator=pymysql,
-    maxconnections=30,
-    mincached=3,
-    maxcached=8,
+    maxconnections=50,
+    mincached=5,
+    maxcached=15,
     blocking=True,
     maxusage=None,
     setsession=["SET NAMES utf8mb4", "SET time_zone = '+08:00'"],
@@ -67,6 +69,12 @@ def db_session():
         db.close()
 
 
+# ==================== Settings 进程内缓存（TTL 60s） ====================
+_settings_cache = {}  # key -> (value, expire_ts)
+_SETTINGS_TTL = 60
+_settings_lock = threading.Lock()
+
+
 def _get_tmdb_api_key():
     """从 settings 表中获取 TMDB API Key，环境变量 TMDB_API_KEY 优先"""
     env_key = os.environ.get("TMDB_API_KEY")
@@ -89,20 +97,32 @@ def _get_tmdb_api_key():
 
 
 def _get_setting(key, default=None):
-    """从 settings 表读取配置，环境变量优先，数据库兜底"""
+    """从 settings 表读取配置，环境变量优先，数据库兜底。
+    进程内 TTL 60s 缓存减少热点 key（site_name 等）的重复 DB 查询。
+    """
     env_val = os.environ.get(key.upper())
     if env_val:
         return env_val
+
+    # 检查进程内缓存
+    now = time.monotonic()
+    with _settings_lock:
+        hit = _settings_cache.get(key)
+        if hit and now < hit[1]:
+            return hit[0]
+
     try:
         db = get_db()
         try:
             cur = db.cursor()
             cur.execute("SELECT `value` FROM settings WHERE `key`=%s", (key.lower(),))
             row = cur.fetchone()
-            if row and row.get("value"):
-                return row["value"]
+            val = row["value"] if row and row.get("value") else default
         finally:
             db.close()
+        with _settings_lock:
+            _settings_cache[key] = (val, now + _SETTINGS_TTL)
+        return val
     except Exception:
         pass
     return default
@@ -123,3 +143,6 @@ def _upsert_setting(key, value, description=None):
         db.commit()
     finally:
         db.close()
+    # 写入后失效缓存
+    with _settings_lock:
+        _settings_cache.pop(key, None)

@@ -22,8 +22,18 @@ bp = Blueprint("sources", __name__)
 
 @bp.route("/api/sources")
 def api_sources():
-    """获取各来源统计，支持 ?q= 搜索词过滤，插件自动归类"""
+    """获取各来源统计,支持 ?q= 搜索词过滤,插件自动归类"""
     query = request.args.get("q", "").strip()
+    
+    # v20261217 优化: 加缓存,TTL 1800s
+    cache_key = _make_cache_key("sources", query)
+    try:
+        cached = get_redis().get(cache_key)
+        if cached:
+            return jsonify(json.loads(cached))
+    except Exception:
+        pass
+    
     db = get_db()
     try:
         cur = db.cursor()
@@ -53,6 +63,13 @@ def api_sources():
             merged[key] = merged.get(key, 0) + r["count"]
 
         result = [{"source": k, "count": v} for k, v in sorted(merged.items(), key=lambda x: -x[1])]
+        
+        # 写入缓存
+        try:
+            get_redis().setex(cache_key, 1800, json.dumps(result, ensure_ascii=False, default=_json_default))
+        except Exception:
+            pass
+        
         return jsonify(result)
     finally:
         db.close()

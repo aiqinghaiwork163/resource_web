@@ -37,7 +37,7 @@ bp = Blueprint("engagement", __name__)
 
 
 @bp.route("/api/keywords")
-@redis_cached(ttl=300, key_prefix="keywords")
+@redis_cached(ttl=1800, key_prefix="keywords")
 def api_keywords():
     db = get_db()
     try:

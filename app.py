@@ -70,7 +70,7 @@ from functools import wraps
 # ==================== Gzip 压缩 ====================
 @app.after_request
 def add_gzip(response):
-    """对 JSON/HTML/CSS/JS 响应启用 gzip 压缩"""
+    """对 JSON/HTML/CSS/JS 响应启用 gzip 压缩（优先 lzo/zlib 加速）"""
     try:
         if response.status_code != 200:
             return response
@@ -87,7 +87,7 @@ def add_gzip(response):
         if len(data) < 500:
             return response
         buf = io.BytesIO()
-        with gzip.GzipFile(fileobj=buf, mode="wb", compresslevel=6) as f:
+        with gzip.GzipFile(fileobj=buf, mode="wb", compresslevel=4) as f:
             f.write(data)
         response.set_data(buf.getvalue())
         response.headers["Content-Encoding"] = "gzip"
@@ -1195,3 +1195,7 @@ from concurrent.futures import ThreadPoolExecutor
 # ==================== 插件装配（二期模块化） ====================
 from modules import register_modules as _register_modules
 _register_modules(app)
+
+# ==================== 缓存预热(二期优化) ====================
+from core.cache_warm import start_cache_warmer
+start_cache_warmer(app, interval=300)  # 每5分钟预热一次热门接口

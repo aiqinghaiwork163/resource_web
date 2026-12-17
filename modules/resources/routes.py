@@ -261,16 +261,28 @@ def api_resources():
             conditions.append("MATCH(title, note) AGAINST(%s IN BOOLEAN MODE)")
             params.append(f"+{query}*")
 
-            # 记录搜索日志
+            # 记录搜索日志（异步线程，不阻塞主响应）
             try:
-                log_db = get_db()
-                log_cur = log_db.cursor()
-                log_cur.execute(
-                    "INSERT INTO search_logs (keyword, ip, user_id) VALUES (%s, %s, %s)",
-                    (query, request.remote_addr, session.get("user_id"))
-                )
-                log_db.commit()
-                log_db.close()
+                import threading as _log_thread
+                def _write_search_log(q, ip, uid):
+                    try:
+                        _ldb = get_db()
+                        try:
+                            _lc = _ldb.cursor()
+                            _lc.execute(
+                                "INSERT INTO search_logs (keyword, ip, user_id) VALUES (%s, %s, %s)",
+                                (q, ip, uid)
+                            )
+                            _ldb.commit()
+                        finally:
+                            _ldb.close()
+                    except Exception:
+                        pass
+                _log_thread.Thread(
+                    target=_write_search_log,
+                    args=(query, request.remote_addr, session.get("user_id")),
+                    daemon=True,
+                ).start()
             except Exception:
                 pass
 
@@ -319,7 +331,8 @@ def api_resources():
             cur.execute(f"SELECT COUNT(*) as total FROM resources {count_where}", count_params)
             total = cur.fetchone()["total"]
             try:
-                get_redis().setex(count_cache_key, 600, str(total))
+                # v20261217 优化: TTL 从 600s 提升到 1800s
+                get_redis().setex(count_cache_key, 1800, str(total))
             except Exception:
                 pass
         total_pages = max(1, (total + per_page - 1) // per_page)
@@ -370,9 +383,10 @@ def api_resources():
             import threading as _t
             _t.Thread(target=_async_online_search, args=(query, per_page), daemon=True).start()
             payload["importing"] = True
-        # v20260818: 缓存 30s → 300s，写库时失效；COUNT 单独 10 分钟
+        # v20260818: 缓存 30s → 300s,写库时失效;COUNT 单独 10 分钟
+        # v20261217 优化: TTL 提升到 1800s (30分钟),减少缓存过期频率
         try:
-            get_redis().setex(cache_key, 300, json.dumps(payload, ensure_ascii=False, default=_json_default))
+            get_redis().setex(cache_key, 1800, json.dumps(payload, ensure_ascii=False, default=_json_default))
         except Exception as e:
             current_app.logger.warning("resources 缓存写入失败: %s: %s", type(e).__name__, e)
         return jsonify(payload)

@@ -46,7 +46,7 @@ def api_site_settings():
 
 
 @bp.route("/api/stats")
-@redis_cached(ttl=300, key_prefix="stats")
+@redis_cached(ttl=1800, key_prefix="stats")
 def api_stats():
     db = get_db()
     try:
@@ -116,7 +116,7 @@ def api_src_tags():
 
 
 @bp.route("/api/hot_searches")
-@redis_cached(ttl=300, key_prefix="hot_searches")
+@redis_cached(ttl=1800, key_prefix="hot_searches")
 def api_hot_searches():
     """返回 Top 10 热搜词"""
     db = get_db()
